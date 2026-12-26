@@ -7,7 +7,6 @@ import urllib.parse
 import subprocess
 import requests
 import edge_tts
-import whisper
 from google import genai
 from PIL import Image, ImageDraw
 
@@ -57,24 +56,46 @@ def get_audio_duration(path: str) -> float:
     res = subprocess.run(cmd, capture_output=True, text=True, check=True)
     return float(res.stdout.strip())
 
-def fetch_2d_image(prompt: str, out_path: str):
+def fmt_time(seconds: float) -> str:
+    hrs = int(seconds // 3600)
+    mins = int((seconds % 3600) // 60)
+    secs = int(seconds % 60)
+    ms = int((seconds - int(seconds)) * 1000)
+    return f"{hrs:02d}:{mins:02d}:{secs:02d},{ms:03d}"
+
+def build_scene_srt(text: str, start_offset: float, duration: float, srt_entries: list):
+    words = text.split()
+    if not words:
+        return
+    chunk_size = 3
+    chunks = [" ".join(words[i:i + chunk_size]) for i in range(0, len(words), chunk_size)]
+    per_chunk = duration / len(chunks)
+
+    for i, chunk in enumerate(chunks):
+        s = start_offset + i * per_chunk
+        e = s + per_chunk
+        srt_entries.append((s, e, chunk))
+
+def fetch_2d_image(prompt: str, out_path: str, scene_idx: int):
     style = "2D cartoon animation style, flat vector illustration, bold clean outlines, expressive characters, vibrant cinematic lighting, vertical 9:16, no text, no watermark"
     full_prompt = f"{prompt}, {style}"
     encoded = urllib.parse.quote(full_prompt)
-    url = f"https://image.pollinations.ai/prompt/{encoded}?width=720&height=1280&nologo=true&seed={int(time.time()) % 10000}"
 
-    for attempt in range(3):
+    for attempt in range(5):
+        seed = (int(time.time()) + scene_idx * 17 + attempt * 31) % 99999
+        url = f"https://image.pollinations.ai/prompt/{encoded}?width=720&height=1280&nologo=true&seed={seed}"
         try:
-            r = requests.get(url, timeout=45)
+            r = requests.get(url, timeout=60)
             if r.status_code == 200 and len(r.content) > 5000:
                 with open(out_path, "wb") as f:
                     f.write(r.content)
                 return
+            print(f"Scene {scene_idx+1} image attempt {attempt+1} status: {r.status_code}")
         except Exception as e:
-            print(f"Image retry {attempt+1}: {e}")
-        time.sleep(3)
+            print(f"Scene {scene_idx+1} image retry {attempt+1}: {e}")
+        time.sleep(5 + attempt * 2)
 
-    # Fallback dark gradient image if image API is busy
+    # Fallback dark gradient if all retries fail
     img = Image.new("RGB", (720, 1280), (20, 24, 48))
     draw = ImageDraw.Draw(img)
     draw.rectangle([0, 640, 720, 1280], fill=(38, 28, 60))
@@ -85,7 +106,6 @@ def animate_scene_clip(img_path: str, audio_path: str, out_path: str, idx: int):
     fps = 25
     total_frames = max(int(duration * fps), 25)
 
-    # Alternate smooth 2D zoom-in / zoom-out per scene
     if idx % 2 == 0:
         zoom_expr = "min(zoom+0.0018,1.25)"
     else:
@@ -106,43 +126,16 @@ def animate_scene_clip(img_path: str, audio_path: str, out_path: str, idx: int):
     ]
     subprocess.run(cmd, check=True)
 
-def generate_captions(audio_path: str, srt_path="output/captions.srt"):
-    model = whisper.load_model("base")
-    result = model.transcribe(audio_path, language="hi", word_timestamps=True)
-
-    def fmt_time(seconds: float) -> str:
-        hrs = int(seconds // 3600)
-        mins = int((seconds % 3600) // 60)
-        secs = int(seconds % 60)
-        ms = int((seconds - int(seconds)) * 1000)
-        return f"{hrs:02d}:{mins:02d}:{secs:02d},{ms:03d}"
-
-    words = []
-    for seg in result["segments"]:
-        for w in seg.get("words", []):
-            words.append(w)
-
-    chunk_size = 3
-    with open(srt_path, "w", encoding="utf-8") as f:
-        idx = 1
-        for i in range(0, len(words), chunk_size):
-            chunk = words[i:i + chunk_size]
-            start = chunk[0]["start"]
-            end = chunk[-1]["end"]
-            text = " ".join(w["word"].strip() for w in chunk)
-            f.write(f"{idx}\n{fmt_time(start)} --> {fmt_time(end)}\n{text}\n\n")
-            idx += 1
-    return srt_path
-
 def main():
-    topic = " ".join(sys.argv[1:]).strip() or "Ek raat ki rahasyamayi ghanta aur 2 dost"
+    topic = " ".join(sys.argv[1:]).strip() or "Raat 2 baje purane mandir ka rahasya"
     print(f"Generating Hindi story for: {topic}")
     data = generate_story(topic)
     print("Title:", data.get("title", ""))
     char_map = data.get("characters", {})
 
     scene_clips = []
-    audio_files = []
+    srt_entries = []
+    elapsed = 0.0
 
     for idx, scene in enumerate(data["scenes"]):
         print(f"--- Scene {idx+1} ---")
@@ -151,19 +144,19 @@ def main():
         v_path = f"output/scenes/clip_{idx}.mp4"
 
         asyncio.run(make_hindi_tts(scene["narration"], a_path))
+        dur = get_audio_duration(a_path)
+        build_scene_srt(scene["narration"], elapsed, dur, srt_entries)
+        elapsed += dur
 
-        # Attach full consistent descriptions for EVERY character in this scene
         chars = scene.get("characters_present", [])
         char_details = "; ".join(f"{c} ({char_map.get(c, '2D cartoon character')})" for c in chars)
         full_img_prompt = f"{scene['image_prompt']}. Characters visible: {char_details}"
 
-        fetch_2d_image(full_img_prompt, i_path)
+        fetch_2d_image(full_img_prompt, i_path, idx)
         animate_scene_clip(i_path, a_path, v_path, idx)
-
         scene_clips.append(v_path)
-        audio_files.append(a_path)
+        time.sleep(4)
 
-    # Concat all animated scene clips
     with open("output/list.txt", "w") as f:
         for c in scene_clips:
             f.write(f"file '{os.path.abspath(c)}'\n")
@@ -174,13 +167,10 @@ def main():
         "-c", "copy", merged_video
     ], check=True)
 
-    # Extract full audio for Whisper captions
-    full_audio = "output/full_audio.wav"
-    subprocess.run([
-        "ffmpeg", "-y", "-i", merged_video, "-vn", "-acodec", "pcm_s16le", full_audio
-    ], check=True)
-
-    srt_path = generate_captions(full_audio)
+    srt_path = "output/captions.srt"
+    with open(srt_path, "w", encoding="utf-8") as f:
+        for i, (s, e, txt) in enumerate(srt_entries, start=1):
+            f.write(f"{i}\n{fmt_time(s)} --> {fmt_time(e)}\n{txt}\n\n")
 
     final_out = "output/final_reel.mp4"
     sub_filter = (
