@@ -1,12 +1,14 @@
 name: Make Auto Reel
 
 on:
+  schedule:
+    - cron: "30 2 * * *"
   workflow_dispatch:
     inputs:
       topic:
-        description: "Reel topic"
+        description: "Hindi story topic"
         required: true
-        default: "How an elevator actually works"
+        default: "Raat 2 baje purane mandir ka rahasya"
 
 jobs:
   build-reel:
@@ -20,10 +22,10 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Install FFmpeg and espeak-ng
+      - name: Install FFmpeg and Hindi fonts
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg espeak-ng
+          sudo apt-get install -y ffmpeg fonts-noto-core
 
       - name: Install Python packages
         run: pip install --upgrade pip && pip install -r requirements.txt
@@ -31,7 +33,7 @@ jobs:
       - name: Generate Reel
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-        run: python make_reel.py "${{ github.event.inputs.topic }}"
+        run: python make_reel.py "${{ github.event.inputs.topic || 'Ek rahasyamayi gaon ki kahani' }}"
 
       - name: Upload Final MP4
         uses: actions/upload-artifact@v4
