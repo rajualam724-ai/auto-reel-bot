@@ -1,0 +1,40 @@
+name: Make Auto Reel
+
+on:
+  workflow_dispatch:
+    inputs:
+      topic:
+        description: "Reel topic"
+        required: true
+        default: "How an elevator actually works"
+
+jobs:
+  build-reel:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install FFmpeg and espeak-ng
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg espeak-ng
+
+      - name: Install Python packages
+        run: pip install --upgrade pip && pip install -r requirements.txt
+
+      - name: Generate Reel
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: python make_reel.py "${{ github.event.inputs.topic }}"
+
+      - name: Upload Final MP4
+        uses: actions/upload-artifact@v4
+        with:
+          name: final-reel
+          path: output/final_reel.mp4
