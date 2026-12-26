@@ -1,6 +1,7 @@
 google-genai
+torch==2.5.1
+torchaudio==2.5.1
 kokoro
 soundfile
-numpy
+numpy<2
 openai-whisper
-
