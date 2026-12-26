@@ -12,7 +12,7 @@ os.makedirs("output", exist_ok=True)
 client = genai.Client()
 
 def generate_script(topic: str) -> dict:
-    model_name = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
+    model_name = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")
     prompt = f"""
     Write a punchy 30-second vertical reel script about: "{topic}".
     Return ONLY valid JSON with this structure:
